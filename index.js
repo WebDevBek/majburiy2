@@ -3,7 +3,7 @@ const { Telegraf, Markup } = require('telegraf');
 const mongoose = require('mongoose');
 const http = require('http');
 
-// 1. Hosting uchun Mini-Server
+// 1. Hosting uchun Mini-Server (Render uchun optimallashtirilgan)
 http.createServer((req, res) => {
     res.writeHead(200);
     res.end("Bot ishlamoqda...");
@@ -42,7 +42,7 @@ async function getUnsubscribedChannels(ctx) {
                 const isMember = ['member', 'administrator', 'creator'].includes(member.status);
                 if (!isMember) unsubscribed.push(ch);
             } catch (e) {
-                console.error(`⚠️ Xato: ${ch.channelId} da bot admin emas!`);
+                // Agar bot kanalga admin bo'lmasa yoki xato bo'lsa
                 unsubscribed.push(ch); 
             }
         } else {
@@ -56,7 +56,6 @@ async function getUnsubscribedChannels(ctx) {
 async function sendStart(ctx) {
     try {
         const userId = ctx.from.id;
-        // STATISTIKA UCHUN FOYDALANUVCHINI SAQLASH
         await User.findOneAndUpdate(
             { userId: userId }, 
             { name: ctx.from.first_name }, 
@@ -145,7 +144,7 @@ bot.hears('📢 Xabar yuborish', (ctx) => {
     ctx.reply("Reklama postini yuboring:");
 });
 
-// 9. Xabarlarni qayta ishlash va Majburiy Obuna Nazorati
+// 9. Xabarlarni qayta ishlash
 bot.on('message', async (ctx) => {
     const userId = ctx.from.id;
     const text = ctx.message.text;
@@ -169,7 +168,6 @@ bot.on('message', async (ctx) => {
         }
     }
 
-    // FOYDALANUVCHI KOD YUBORGANDA MAJBURIY OBUNA
     if (text && !text.startsWith('/')) {
         const unsubbed = await getUnsubscribedChannels(ctx);
         if (unsubbed.length > 0) {
@@ -177,27 +175,52 @@ bot.on('message', async (ctx) => {
             buttons.push([Markup.button.callback("✅ Tekshirish", "check_sub")]);
             return ctx.reply("⚠️ Botdan foydalanish uchun avval quyidagi kanallarga obuna bo'ling:", Markup.inlineKeyboard(buttons));
         }
-        // Obuna bo'lgan bo'lsa javob berish
         ctx.reply(`✅ Kod qabul qilindi: ${text}. Kino qidirilmoqda...`);
     }
 });
 
-// Reklama funksiyasi
+// 10. Reklama funksiyasi (Bloklanganlarni chetlab o'tish bilan)
 async function broadcast(ctx, msgId, kb = null) {
     const users = await User.find();
     ctx.reply(`🚀 ${users.length} kishiga yuborish boshlandi...`);
     let count = 0;
+    let blocked = 0;
+
     for (const u of users) {
         try { 
             await ctx.telegram.copyMessage(u.userId, ctx.from.id, msgId, kb); 
             count++;
-        } catch (e) {}
+        } catch (e) {
+            // Agar foydalanuvchi botni bloklagan bo'lsa (Error 403)
+            if (e.response && e.response.error_code === 403) {
+                blocked++;
+                // Ixtiyoriy: bloklagan foydalanuvchini bazadan o'chirib yuborish
+                // await User.deleteOne({ userId: u.userId });
+            }
+        }
     }
-    ctx.reply(`✅ Xabar ${count} kishiga yetib bordi.`);
+    ctx.reply(`✅ Tugatildi!\n✅ Yetkazildi: ${count} ta\n❌ Bloklagan: ${blocked} ta`);
 }
 
 bot.action('btn_yes', ctx => { adminState[ctx.from.id].step = 'ad_btn_data'; ctx.reply("Format: `Nomi | Link`", { parse_mode: 'Markdown' }); });
-bot.action('btn_no', ctx => { broadcast(ctx, adminState[ctx.from.id].msgId); delete adminState[ctx.from.id]; });
+bot.action('btn_no', ctx => { 
+    if(adminState[ctx.from.id]) {
+        broadcast(ctx, adminState[ctx.from.id].msgId); 
+        delete adminState[ctx.from.id];
+    }
+});
+
+// 11. Global Xatolarni ushlash (Bot o'chib qolmasligi uchun eng muhim qism)
+bot.catch((err, ctx) => {
+    console.error(`🔴 Xatolik yuz berdi (${ctx.update_type}):`, err);
+    // Render-da bot o'chib qolmasligi uchun xatolarni shunchaki log qilamiz
+    if (err.response && err.response.error_code === 403) {
+        return; // Foydalanuvchi bloklagan bo'lsa hech nima qilma
+    }
+});
 
 bot.launch().then(() => console.log("🚀 Bot ishga tushdi!"));
-bot.catch((err) => console.error("Global xato:", err));
+
+// To'g'ri to'xtatish (Sigterm/Sigint)
+process.once('SIGINT', () => bot.stop('SIGINT'));
+process.once('SIGTERM', () => bot.stop('SIGTERM'));
